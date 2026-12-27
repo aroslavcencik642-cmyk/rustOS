@@ -1,35 +1,86 @@
 #![no_std]
 #![no_main]
+#![feature(abi_x86_interrupt)]
 
-use core::arch::asm;
-use core::panic::PanicInfo;
+use core::{
+    arch::asm,
+    mem::MaybeUninit,
+    panic::PanicInfo,
+};
 use bootloader_api::{entry_point, BootInfo};
+use x86_64::{
+    instructions::{
+        segmentation::{set_cs, CS},
+        tables::load_gdt,
+    },
+    registers::segmentation::SegmentSelector,
+    structures::{
+        gdt::{Descriptor, GlobalDescriptorTable},
+        idt::{InterruptDescriptorTable, InterruptStackFrame},
+    },
+};
 
 entry_point!(kernel_main);
 
-/// First Rust function executed after the bootloader transfers control.
-///
-/// The initial milestone deliberately avoids dynamic allocation and hardware
-/// discovery. It writes a short message to QEMU's debug console (I/O port 0xE9)
-/// and then halts the CPU. This gives us a tiny, deterministic boot target
-/// before adding interrupts, memory management, and drivers.
+static mut GDT: MaybeUninit<GlobalDescriptorTable> = MaybeUninit::uninit();
+static mut IDT: MaybeUninit<InterruptDescriptorTable> = MaybeUninit::uninit();
+
 fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
     debug_write("rustOS kernel: booted\r\n");
     debug_write("milestone 0: kernel entry point reached\r\n");
-    debug_write("system halted; more subsystems are coming\r\n");
 
-    halt_forever();
+    unsafe {
+        init_gdt();
+        init_idt();
+    }
+
+    debug_write("milestone 2: GDT loaded\r\n");
+    debug_write("milestone 2: IDT loaded\r\n");
+    debug_write("rustOS: CPU foundations initialized\r\n");
+
+    // Trigger a controlled breakpoint to verify that the IDT is active.
+    unsafe { asm!("int3", options(nomem, nostack)); }
+
+    debug_write("rustOS: breakpoint exception returned safely\r\n");
+    debug_write("system halted; more subsystems are coming\r\n");
+    halt_forever()
 }
 
-/// Write bytes to the Bochs/QEMU debug console at port 0xE9.
-///
-/// This output is intended for emulator diagnostics. It is not a user-facing
-/// console and may be ignored by physical machines.
+/// Install a minimal GDT with a kernel code segment.
+unsafe fn init_gdt() {
+    let gdt_ptr = core::ptr::addr_of_mut!(GDT);
+    // SAFETY: This runs once during single-core early boot, before interrupts
+    // or concurrency are enabled. The static storage remains valid forever.
+    unsafe {
+        (*gdt_ptr).write(GlobalDescriptorTable::new());
+        let gdt = (*gdt_ptr).assume_init_mut();
+        let code_selector = gdt.append(Descriptor::kernel_code_segment());
+        load_gdt(gdt);
+        set_cs(code_selector);
+        CS::reload();
+    }
+}
+
+/// Install an IDT with a breakpoint handler. Unhandled exceptions retain the
+/// architecture crate's safe missing-handler behavior (CPU will fault).
+unsafe fn init_idt() {
+    let idt_ptr = core::ptr::addr_of_mut!(IDT);
+    // SAFETY: Initialized exactly once before the first software interrupt.
+    unsafe {
+        (*idt_ptr).write(InterruptDescriptorTable::new());
+        let idt = (*idt_ptr).assume_init_mut();
+        idt.breakpoint.set_handler_fn(breakpoint_handler);
+        idt.load();
+    }
+}
+
+extern "x86-interrupt" fn breakpoint_handler(_stack_frame: InterruptStackFrame) {
+    debug_write("rustOS exception: breakpoint handled\r\n");
+}
+
 fn debug_write(message: &str) {
     for byte in message.bytes() {
-        // SAFETY: Writing a byte to the conventional debug-console port is
-        // only used as an optional diagnostic side effect. It does not access
-        // memory and does not affect normal device state on supported emulators.
+        // SAFETY: Port 0xE9 is used only as an optional emulator diagnostic port.
         unsafe {
             asm!(
                 "out dx, al",
@@ -41,15 +92,10 @@ fn debug_write(message: &str) {
     }
 }
 
-/// Stop executing until the next interrupt. Interrupts are not enabled yet,
-/// so the CPU remains halted.
 fn halt_forever() -> ! {
     loop {
-        // SAFETY: HLT is valid at kernel privilege level. With interrupts
-        // disabled, this is the intentional terminal state for this milestone.
-        unsafe {
-            asm!("cli", "hlt", options(nomem, nostack));
-        }
+        // SAFETY: This is the intentional terminal state of the current kernel.
+        unsafe { asm!("cli", "hlt", options(nomem, nostack)); }
     }
 }
 
