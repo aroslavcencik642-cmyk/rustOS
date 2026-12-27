@@ -19,9 +19,11 @@
 ## Milestone 2 — CPU foundations
 
 - [x] Rely on the bootloader-provided long-mode GDT.
-- [ ] Install and verify a kernel-owned Interrupt Descriptor Table.
-- [ ] Add and test a breakpoint exception handler.
-- [ ] Add handlers for page faults, double faults, and other CPU exceptions.
+- [x] Install and verify a kernel-owned Interrupt Descriptor Table.
+- [x] Add and test a breakpoint exception handler.
+- [x] Install a page-fault handler with CR2 and error-code diagnostics.
+- [x] Install a double-fault fatal handler.
+- [ ] Add a dedicated Interrupt Stack Table (IST) stack for double faults.
 - [ ] Add a serial logger and structured panic diagnostics.
 
 ## Milestone 3 — memory
