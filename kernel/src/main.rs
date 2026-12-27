@@ -3,7 +3,7 @@
 #![feature(abi_x86_interrupt)]
 
 use core::{arch::asm, mem::MaybeUninit, panic::PanicInfo};
-use bootloader_api::{entry_point, BootInfo};
+use bootloader_api::{entry_point, info::MemoryRegionKind, BootInfo};
 use x86_64::{
     registers::control::Cr2,
     structures::idt::{
@@ -15,10 +15,11 @@ entry_point!(kernel_main);
 
 static mut IDT: MaybeUninit<InterruptDescriptorTable> = MaybeUninit::uninit();
 
-fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
+fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     debug_write("rustOS kernel: booted\r\n");
     debug_write("milestone 0: kernel entry point reached\r\n");
     debug_write("rustOS: bootloader-provided GDT active\r\n");
+    log_boot_info(boot_info);
 
     // SAFETY: The IDT is initialized exactly once, before software interrupts.
     unsafe { init_idt(); }
@@ -31,6 +32,41 @@ fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
     debug_write("rustOS: breakpoint exception returned safely\r\n");
     debug_write("system halted; more subsystems are coming\r\n");
     halt_forever()
+}
+
+/// Print a safe summary of the bootloader-provided memory map and framebuffer.
+fn log_boot_info(boot_info: &BootInfo) {
+    let regions = &boot_info.memory_regions;
+    let mut usable_count = 0u64;
+    let mut usable_bytes = 0u64;
+
+    for region in regions.iter() {
+        if matches!(region.kind, MemoryRegionKind::Usable) {
+            usable_count += 1;
+            usable_bytes = usable_bytes.saturating_add(region.end.saturating_sub(region.start));
+        }
+    }
+
+    debug_write("rustOS boot info: memory regions = ");
+    debug_hex(regions.len() as u64);
+    debug_write("\r\n  usable regions = ");
+    debug_hex(usable_count);
+    debug_write("\r\n  usable bytes = ");
+    debug_hex(usable_bytes);
+    debug_write("\r\n");
+
+    if let Some(framebuffer) = boot_info.framebuffer.as_ref() {
+        let info = framebuffer.info();
+        debug_write("rustOS boot info: framebuffer available, width = ");
+        debug_hex(info.width as u64);
+        debug_write(", height = ");
+        debug_hex(info.height as u64);
+        debug_write(", bytes = ");
+        debug_hex(info.byte_len as u64);
+        debug_write("\r\n");
+    } else {
+        debug_write("rustOS boot info: framebuffer unavailable\r\n");
+    }
 }
 
 /// Install handlers for the CPU exceptions needed during early kernel work.
