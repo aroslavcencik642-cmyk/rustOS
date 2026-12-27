@@ -4,7 +4,12 @@
 
 use core::{arch::asm, mem::MaybeUninit, panic::PanicInfo};
 use bootloader_api::{entry_point, BootInfo};
-use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
+use x86_64::{
+    registers::control::Cr2,
+    structures::idt::{
+        InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode,
+    },
+};
 
 entry_point!(kernel_main);
 
@@ -13,15 +18,14 @@ static mut IDT: MaybeUninit<InterruptDescriptorTable> = MaybeUninit::uninit();
 fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
     debug_write("rustOS kernel: booted\r\n");
     debug_write("milestone 0: kernel entry point reached\r\n");
-
-    // The UEFI bootloader has already established the long-mode GDT.
     debug_write("rustOS: bootloader-provided GDT active\r\n");
 
+    // SAFETY: The IDT is initialized exactly once, before software interrupts.
     unsafe { init_idt(); }
     debug_write("milestone 2: IDT loaded\r\n");
-    debug_write("rustOS: CPU foundations initialized\r\n");
+    debug_write("rustOS: breakpoint, page fault and double fault handlers installed\r\n");
 
-    // Trigger a controlled breakpoint to verify that our IDT is active.
+    // Verify that the breakpoint gate is active and returns correctly.
     unsafe { asm!("int3", options(nomem, nostack)); }
 
     debug_write("rustOS: breakpoint exception returned safely\r\n");
@@ -29,14 +33,16 @@ fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
     halt_forever()
 }
 
-/// Install an IDT with a breakpoint handler.
+/// Install handlers for the CPU exceptions needed during early kernel work.
 unsafe fn init_idt() {
     let idt_ptr = core::ptr::addr_of_mut!(IDT);
-    // SAFETY: Initialized exactly once before the first software interrupt.
+    // SAFETY: Initialized once during single-core early boot.
     unsafe {
         (*idt_ptr).write(InterruptDescriptorTable::new());
         let idt = (*idt_ptr).assume_init_mut();
         idt.breakpoint.set_handler_fn(breakpoint_handler);
+        idt.page_fault.set_handler_fn(page_fault_handler);
+        idt.double_fault.set_handler_fn(double_fault_handler);
         idt.load();
     }
 }
@@ -45,23 +51,61 @@ extern "x86-interrupt" fn breakpoint_handler(_stack_frame: InterruptStackFrame) 
     debug_write("rustOS exception: breakpoint handled\r\n");
 }
 
+extern "x86-interrupt" fn page_fault_handler(
+    _stack_frame: InterruptStackFrame,
+    error_code: PageFaultErrorCode,
+) {
+    debug_write("rustOS exception: PAGE FAULT\r\n");
+    debug_write("  faulting address: ");
+    debug_hex(Cr2::read().as_u64());
+    debug_write("\r\n  error code: ");
+    debug_hex(error_code.bits());
+    debug_write("\r\n");
+    halt_forever()
+}
+
+extern "x86-interrupt" fn double_fault_handler(
+    _stack_frame: InterruptStackFrame,
+    _error_code: u64,
+) -> ! {
+    debug_write("rustOS exception: DOUBLE FAULT (fatal)\r\n");
+    halt_forever()
+}
+
+fn debug_hex(mut value: u64) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut buffer = [b'0'; 16];
+    for index in (0..16).rev() {
+        buffer[index] = HEX[(value & 0xF) as usize];
+        value >>= 4;
+    }
+    debug_write("0x");
+    for byte in buffer {
+        debug_write_byte(byte);
+    }
+}
+
 fn debug_write(message: &str) {
     for byte in message.bytes() {
-        // SAFETY: Port 0xE9 is used only as an optional emulator diagnostic port.
-        unsafe {
-            asm!(
-                "out dx, al",
-                in("dx") 0xE9u16,
-                in("al") byte,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
+        debug_write_byte(byte);
+    }
+}
+
+fn debug_write_byte(byte: u8) {
+    // SAFETY: Port 0xE9 is an optional emulator diagnostic port.
+    unsafe {
+        asm!(
+            "out dx, al",
+            in("dx") 0xE9u16,
+            in("al") byte,
+            options(nomem, nostack, preserves_flags)
+        );
     }
 }
 
 fn halt_forever() -> ! {
     loop {
-        // SAFETY: This is the intentional terminal state of the current kernel.
+        // SAFETY: This is the intentional terminal state of the kernel.
         unsafe { asm!("cli", "hlt", options(nomem, nostack)); }
     }
 }
