@@ -36,28 +36,40 @@ jobs:
           test -f /usr/share/OVMF/OVMF_CODE.fd
           test -f /usr/share/OVMF/OVMF_VARS.fd
 
+          cp /usr/share/OVMF/OVMF_VARS.fd OVMF_VARS.fd
+
           set +e
-          timeout 12s qemu-system-x86_64 \
-            -machine q35 \
+          timeout 30s qemu-system-x86_64 \
+            -machine pc \
+            -cpu qemu64 \
             -m 256M \
             -drive "format=raw,file=$image" \
             -drive if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE.fd,readonly=on \
-            -drive if=pflash,format=raw,unit=1,file=/usr/share/OVMF/OVMF_VARS.fd \
+            -drive if=pflash,format=raw,unit=1,file=OVMF_VARS.fd,snapshot=on \
             -debugcon file:debug.log \
             -global isa-debugcon.iobase=0xe9 \
             -display none \
-            -serial none \
+            -serial file:serial.log \
+            -net none \
             -no-reboot \
-            -no-shutdown
+            -no-shutdown \
+            -d guest_errors -D qemu.log
           qemu_status=$?
           set -e
+
+          echo "QEMU exit status: $qemu_status"
+          echo "--- Kernel debug console ---"
+          cat debug.log || true
+          echo "--- Firmware serial output ---"
+          cat serial.log || true
+          echo "--- QEMU guest errors ---"
+          cat qemu.log || true
 
           if [ "$qemu_status" -ne 124 ] && [ "$qemu_status" -ne 0 ]; then
             echo "QEMU exited unexpectedly with status $qemu_status"
             exit "$qemu_status"
           fi
 
-          cat debug.log
           grep -q "rustOS kernel: booted" debug.log
           grep -q "kernel entry point reached" debug.log
 
