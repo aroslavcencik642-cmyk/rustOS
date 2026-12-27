@@ -93,7 +93,10 @@ extern "x86-interrupt" fn page_fault_handler(
 ) {
     debug_write("rustOS exception: PAGE FAULT\r\n");
     debug_write("  faulting address: ");
-    debug_hex(Cr2::read().as_u64());
+    match Cr2::read() {
+        Ok(address) => debug_hex(address.as_u64()),
+        Err(_) => debug_write("<invalid virtual address>"),
+    }
     debug_write("\r\n  error code: ");
     debug_hex(error_code.bits());
     debug_write("\r\n");
