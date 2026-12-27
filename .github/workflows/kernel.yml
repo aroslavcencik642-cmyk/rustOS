@@ -43,7 +43,8 @@ jobs:
             -machine pc \
             -cpu qemu64 \
             -m 256M \
-            -drive "format=raw,file=$image" \
+            -drive "if=ide,index=0,media=disk,format=raw,file=$image" \
+            -boot order=c,menu=on \
             -drive if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE.fd,readonly=on \
             -drive if=pflash,format=raw,unit=1,file=OVMF_VARS.fd,snapshot=on \
             -debugcon file:debug.log \
@@ -70,13 +71,24 @@ jobs:
             exit "$qemu_status"
           fi
 
-          grep -q "rustOS kernel: booted" debug.log
-          grep -q "kernel entry point reached" debug.log
+          if ! grep -q "rustOS kernel: booted" debug.log; then
+            echo "Kernel entry message was not detected."
+            exit 1
+          fi
+          if ! grep -q "kernel entry point reached" debug.log; then
+            echo "Kernel milestone message was not detected."
+            exit 1
+          fi
 
-      - name: Upload UEFI image
+      - name: Upload UEFI image and boot diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rustos-uefi-image
-          path: target/release/build/rustos-*/out/uefi.img
-          if-no-files-found: error
+          name: rustos-boot-debug
+          path: |
+            target/release/build/rustos-*/out/uefi.img
+            debug.log
+            serial.log
+            qemu.log
+          if-no-files-found: warn
           retention-days: 14
