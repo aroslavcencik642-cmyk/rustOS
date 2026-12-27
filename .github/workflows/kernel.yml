@@ -7,16 +7,25 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-kernel:
+  build-uefi-image:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install Rust and target
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust nightly and target
+        uses: dtolnay/rust-toolchain@nightly
         with:
           targets: x86_64-unknown-none
+          components: llvm-tools-preview
 
-      - name: Build kernel
-        run: cargo build -p rustos-kernel --target x86_64-unknown-none
+      - name: Build kernel and UEFI disk image
+        run: cargo build --release
+
+      - name: Upload UEFI image
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustos-uefi-image
+          path: target/release/build/rustos-*/out/uefi.img
+          if-no-files-found: error
+          retention-days: 14
