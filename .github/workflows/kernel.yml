@@ -22,6 +22,45 @@ jobs:
       - name: Build kernel and UEFI disk image
         run: cargo build --release
 
+      - name: Install QEMU and UEFI firmware
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes qemu-system-x86 ovmf
+
+      - name: Boot rustOS in QEMU
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(find target/release/build -path '*/out/uefi.img' -print -quit)"
+          test -n "$image"
+          test -f /usr/share/OVMF/OVMF_CODE.fd
+          test -f /usr/share/OVMF/OVMF_VARS.fd
+
+          set +e
+          timeout 12s qemu-system-x86_64 \
+            -machine q35 \
+            -m 256M \
+            -drive "format=raw,file=$image" \
+            -drive if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE.fd,readonly=on \
+            -drive if=pflash,format=raw,unit=1,file=/usr/share/OVMF/OVMF_VARS.fd \
+            -debugcon file:debug.log \
+            -global isa-debugcon.iobase=0xe9 \
+            -display none \
+            -serial none \
+            -no-reboot \
+            -no-shutdown
+          qemu_status=$?
+          set -e
+
+          if [ "$qemu_status" -ne 124 ] && [ "$qemu_status" -ne 0 ]; then
+            echo "QEMU exited unexpectedly with status $qemu_status"
+            exit "$qemu_status"
+          fi
+
+          cat debug.log
+          grep -q "rustOS kernel: booted" debug.log
+          grep -q "kernel entry point reached" debug.log
+
       - name: Upload UEFI image
         uses: actions/upload-artifact@v4
         with:
