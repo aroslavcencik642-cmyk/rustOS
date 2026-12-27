@@ -18,9 +18,9 @@
 
 ## Milestone 2 — CPU foundations
 
-- [x] Define and load a minimal Global Descriptor Table.
-- [x] Install an Interrupt Descriptor Table.
-- [x] Add and test a breakpoint exception handler.
+- [x] Rely on the bootloader-provided long-mode GDT.
+- [ ] Install and verify a kernel-owned Interrupt Descriptor Table.
+- [ ] Add and test a breakpoint exception handler.
 - [ ] Add handlers for page faults, double faults, and other CPU exceptions.
 - [ ] Add a serial logger and structured panic diagnostics.
 
