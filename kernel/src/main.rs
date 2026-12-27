@@ -2,43 +2,26 @@
 #![no_main]
 #![feature(abi_x86_interrupt)]
 
-use core::{
-    arch::asm,
-    mem::MaybeUninit,
-    panic::PanicInfo,
-};
+use core::{arch::asm, mem::MaybeUninit, panic::PanicInfo};
 use bootloader_api::{entry_point, BootInfo};
-use x86_64::{
-    instructions::{
-        segmentation::{set_cs, CS},
-        tables::load_gdt,
-    },
-    registers::segmentation::SegmentSelector,
-    structures::{
-        gdt::{Descriptor, GlobalDescriptorTable},
-        idt::{InterruptDescriptorTable, InterruptStackFrame},
-    },
-};
+use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
 
 entry_point!(kernel_main);
 
-static mut GDT: MaybeUninit<GlobalDescriptorTable> = MaybeUninit::uninit();
 static mut IDT: MaybeUninit<InterruptDescriptorTable> = MaybeUninit::uninit();
 
 fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
     debug_write("rustOS kernel: booted\r\n");
     debug_write("milestone 0: kernel entry point reached\r\n");
 
-    unsafe {
-        init_gdt();
-        init_idt();
-    }
+    // The UEFI bootloader has already established the long-mode GDT.
+    debug_write("rustOS: bootloader-provided GDT active\r\n");
 
-    debug_write("milestone 2: GDT loaded\r\n");
+    unsafe { init_idt(); }
     debug_write("milestone 2: IDT loaded\r\n");
     debug_write("rustOS: CPU foundations initialized\r\n");
 
-    // Trigger a controlled breakpoint to verify that the IDT is active.
+    // Trigger a controlled breakpoint to verify that our IDT is active.
     unsafe { asm!("int3", options(nomem, nostack)); }
 
     debug_write("rustOS: breakpoint exception returned safely\r\n");
@@ -46,23 +29,7 @@ fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
     halt_forever()
 }
 
-/// Install a minimal GDT with a kernel code segment.
-unsafe fn init_gdt() {
-    let gdt_ptr = core::ptr::addr_of_mut!(GDT);
-    // SAFETY: This runs once during single-core early boot, before interrupts
-    // or concurrency are enabled. The static storage remains valid forever.
-    unsafe {
-        (*gdt_ptr).write(GlobalDescriptorTable::new());
-        let gdt = (*gdt_ptr).assume_init_mut();
-        let code_selector = gdt.append(Descriptor::kernel_code_segment());
-        load_gdt(gdt);
-        set_cs(code_selector);
-        CS::reload();
-    }
-}
-
-/// Install an IDT with a breakpoint handler. Unhandled exceptions retain the
-/// architecture crate's safe missing-handler behavior (CPU will fault).
+/// Install an IDT with a breakpoint handler.
 unsafe fn init_idt() {
     let idt_ptr = core::ptr::addr_of_mut!(IDT);
     // SAFETY: Initialized exactly once before the first software interrupt.
