@@ -30,24 +30,49 @@ jobs:
       - name: Boot rustOS in QEMU
         shell: bash
         run: |
-          set -euo pipefail
-          image="$(find target/release/build -path '*/out/uefi.img' -print -quit)"
-          test -n "$image"
-          test -f /usr/share/OVMF/OVMF_CODE.fd
-          test -f /usr/share/OVMF/OVMF_VARS.fd
-
+          set -uo pipefail
           mkdir -p artifacts
+          report=artifacts/boot-report.txt
+          : > "$report"
+
+          image="$(find target/release/build -type f -name 'uefi.img' -print -quit 2>/dev/null || true)"
+          if [ -z "$image" ]; then
+            echo "ERROR: UEFI image was not found under target/release/build." | tee -a "$report"
+            find target/release/build -maxdepth 4 -type f -print 2>/dev/null | tee -a "$report" || true
+            exit 1
+          fi
+
+          code=""
+          vars=""
+          for suffix in "" "_4M"; do
+            candidate_code="/usr/share/OVMF/OVMF_CODE${suffix}.fd"
+            candidate_vars="/usr/share/OVMF/OVMF_VARS${suffix}.fd"
+            if [ -f "$candidate_code" ] && [ -f "$candidate_vars" ]; then
+              code="$candidate_code"
+              vars="$candidate_vars"
+              break
+            fi
+          done
+
+          if [ -z "$code" ]; then
+            echo "ERROR: matching OVMF CODE/VARS firmware files were not found." | tee -a "$report"
+            find /usr/share -maxdepth 3 -iname '*ovmf*' -type f -print 2>/dev/null | tee -a "$report" || true
+            exit 1
+          fi
+
           cp "$image" artifacts/rustos-uefi.img
-          cp /usr/share/OVMF/OVMF_VARS.fd OVMF_VARS.fd
+          cp "$vars" OVMF_VARS.fd
+          echo "UEFI image: $image" | tee -a "$report"
+          echo "OVMF firmware: $code" | tee -a "$report"
 
           set +e
           timeout 30s qemu-system-x86_64 \
-            -machine pc \
+            -machine q35 \
             -cpu qemu64 \
             -m 256M \
             -drive "if=ide,index=0,media=disk,format=raw,file=$image" \
             -boot order=c,menu=on \
-            -drive if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE.fd,readonly=on \
+            -drive "if=pflash,format=raw,unit=0,file=$code,readonly=on" \
             -drive if=pflash,format=raw,unit=1,file=OVMF_VARS.fd,snapshot=on \
             -debugcon file:debug.log \
             -global isa-debugcon.iobase=0xe9 \
@@ -56,7 +81,7 @@ jobs:
             -net none \
             -no-reboot \
             -no-shutdown \
-            -d guest_errors,int,cpu_reset -D qemu.log
+            -d guest_errors,cpu_reset -D qemu.log
           qemu_status=$?
           set -e
 
@@ -66,23 +91,25 @@ jobs:
             cat debug.log 2>/dev/null || true
             echo "--- Firmware serial output ---"
             cat serial.log 2>/dev/null || true
-            echo "--- QEMU guest errors ---"
+            echo "--- QEMU diagnostics ---"
             cat qemu.log 2>/dev/null || true
-          } | tee artifacts/boot-report.txt
+          } | tee -a "$report"
 
           if [ "$qemu_status" -ne 124 ] && [ "$qemu_status" -ne 0 ]; then
-            echo "QEMU exited unexpectedly with status $qemu_status"
+            echo "ERROR: QEMU exited with status $qemu_status." | tee -a "$report"
             exit "$qemu_status"
           fi
 
           if ! grep -q "rustOS kernel: booted" debug.log; then
-            echo "Kernel entry message was not detected."
+            echo "ERROR: kernel entry message was not detected." | tee -a "$report"
             exit 1
           fi
           if ! grep -q "kernel entry point reached" debug.log; then
-            echo "Kernel milestone message was not detected."
+            echo "ERROR: kernel milestone message was not detected." | tee -a "$report"
             exit 1
           fi
+
+          echo "SUCCESS: rustOS kernel reached its entry point." | tee -a "$report"
 
       - name: Upload UEFI image and boot diagnostics
         if: always()
