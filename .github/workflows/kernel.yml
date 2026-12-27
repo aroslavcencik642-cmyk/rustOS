@@ -36,6 +36,8 @@ jobs:
           test -f /usr/share/OVMF/OVMF_CODE.fd
           test -f /usr/share/OVMF/OVMF_VARS.fd
 
+          mkdir -p artifacts
+          cp "$image" artifacts/rustos-uefi.img
           cp /usr/share/OVMF/OVMF_VARS.fd OVMF_VARS.fd
 
           set +e
@@ -54,17 +56,19 @@ jobs:
             -net none \
             -no-reboot \
             -no-shutdown \
-            -d guest_errors -D qemu.log
+            -d guest_errors,int,cpu_reset -D qemu.log
           qemu_status=$?
           set -e
 
-          echo "QEMU exit status: $qemu_status"
-          echo "--- Kernel debug console ---"
-          cat debug.log || true
-          echo "--- Firmware serial output ---"
-          cat serial.log || true
-          echo "--- QEMU guest errors ---"
-          cat qemu.log || true
+          {
+            echo "QEMU exit status: $qemu_status"
+            echo "--- Kernel debug console ---"
+            cat debug.log 2>/dev/null || true
+            echo "--- Firmware serial output ---"
+            cat serial.log 2>/dev/null || true
+            echo "--- QEMU guest errors ---"
+            cat qemu.log 2>/dev/null || true
+          } | tee artifacts/boot-report.txt
 
           if [ "$qemu_status" -ne 124 ] && [ "$qemu_status" -ne 0 ]; then
             echo "QEMU exited unexpectedly with status $qemu_status"
@@ -85,10 +89,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rustos-boot-debug
-          path: |
-            target/release/build/rustos-*/out/uefi.img
-            debug.log
-            serial.log
-            qemu.log
+          path: artifacts/
           if-no-files-found: warn
           retention-days: 14
