@@ -4,7 +4,7 @@
 
 rustOS is being built from the ground up. It does not use the Linux or Windows kernel. The long-term goal is a small, understandable kernel that grows into a complete operating system with its own graphics stack and desktop environment.
 
-> Status: early development. The current milestone is a minimal freestanding kernel entry point. This is not yet a daily-usable operating system.
+> Status: early development. The project now has a freestanding kernel entry point and a UEFI image build pipeline. QEMU boot verification is in progress; this is not a daily-usable operating system.
 
 ## Project principles
 
@@ -17,7 +17,7 @@ rustOS is being built from the ground up. It does not use the Linux or Windows k
 
 | Layer | Planned responsibility |
 | --- | --- |
-| Boot | UEFI/BIOS boot path and kernel handoff |
+| Boot | UEFI boot path and kernel handoff |
 | Kernel | CPU setup, interrupts, memory management, scheduling |
 | Drivers | framebuffer, keyboard, mouse, storage |
 | Core services | processes, IPC, filesystem, device model |
@@ -29,34 +29,36 @@ rustOS is being built from the ground up. It does not use the Linux or Windows k
 ```
 kernel/       Freestanding Rust kernel
 docs/         Architecture notes and development milestones
+src/          Host-side image builder utility
+build.rs      UEFI disk image generation
 ```
 
-## Build the kernel
+## Build
 
-The kernel targets Rust's built-in `x86_64-unknown-none` target.
+The project uses the Rust nightly toolchain because Cargo artifact dependencies are still an unstable feature. The repository's `rust-toolchain.toml` selects the required toolchain, targets, and components.
 
-1. Install Rust and the target:
+From the repository root:
 
-   ```powershell
-   rustup toolchain install stable
-   rustup target add x86_64-unknown-none
-   ```
+```powershell
+cargo build --release
+```
 
-2. Build:
+The build script creates a bootable UEFI disk image at:
 
-   ```powershell
-   cargo build --manifest-path kernel/Cargo.toml --target x86_64-unknown-none
-   ```
+```
+target/release/build/rustos-*/out/uefi.img
+```
 
-The output is an ELF kernel binary under `kernel/target/x86_64-unknown-none/debug/`.
+See [docs/BOOTING.md](docs/BOOTING.md) for emulator instructions. The GitHub Actions workflow builds the image, attempts to boot it in QEMU with OVMF, checks the kernel's debug output, and uploads the image as a workflow artifact.
 
-A bootable disk image and QEMU launch workflow will be added in a later milestone. A successful compile alone does not mean the kernel has been boot-tested.
+Do not write this experimental image to a physical disk or use it on a daily-use machine.
 
 ## Development roadmap
 
 - [x] Create repository and initial project structure
 - [x] Add a freestanding kernel entry point
-- [ ] Boot the kernel in QEMU (UEFI)
+- [x] Add UEFI disk image generation
+- [ ] Verify UEFI boot in QEMU
 - [ ] Add serial/debug logging and panic diagnostics
 - [ ] Set up GDT, IDT and CPU exception handlers
 - [ ] Parse the bootloader memory map
